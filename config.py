@@ -109,23 +109,71 @@ def _parse_x_accounts(raw: str) -> dict:
     return out
 
 
-X_ACCOUNTS = _parse_x_accounts(_opt("X_ACCOUNTS"))
-X_DEFAULT_ACCOUNT = (
-    {"api_key": X_API_KEY, "api_secret": X_API_SECRET,
-     "access_token": X_ACCESS_TOKEN, "access_secret": X_ACCESS_SECRET}
-    if all([X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET]) else None
-)
+# Через что постим в X:
+#   direct — напрямую в X API своими ключами developer-аккаунта (как раньше)
+#   zernio — через Zernio: developer-аккаунт X не нужен, твиттеры подключаются
+#            в кабинете Zernio, оплата с одного баланса Zernio
+X_BACKEND = _opt("X_BACKEND", "direct").lower()
+if X_BACKEND not in ("direct", "zernio"):
+    raise RuntimeError("X_BACKEND должен быть direct или zernio")
 
-if X_ENABLED and not (X_DEFAULT_ACCOUNT or X_ACCOUNTS):
-    raise RuntimeError(
-        "X_ENABLED=true, но нет ключей: задайте X_API_KEY, X_API_SECRET, "
-        "X_ACCESS_TOKEN, X_ACCESS_SECRET и/или X_ACCOUNTS"
+# --- Zernio (только при X_BACKEND=zernio) ---
+# ZERNIO_API_KEY    — ключ из кабинета Zernio (один на все аккаунты)
+# ZERNIO_ACCOUNT_ID — accountId основного X-аккаунта в Zernio
+# ZERNIO_ACCOUNTS   — свой X-аккаунт на источник: {"chat_id": "accountId", ...}
+ZERNIO_API_KEY = _opt("ZERNIO_API_KEY")
+ZERNIO_ACCOUNT_ID = _opt("ZERNIO_ACCOUNT_ID")
+ZERNIO_BASE_URL = _opt("ZERNIO_BASE_URL", "https://zernio.com/api/v1").rstrip("/")
+
+
+def _parse_zernio_accounts(raw: str) -> dict:
+    if not raw:
+        return {}
+    import json
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise RuntimeError(f"ZERNIO_ACCOUNTS: невалидный JSON ({e})") from None
+    if not isinstance(data, dict):
+        raise RuntimeError("ZERNIO_ACCOUNTS должен быть JSON-объектом {chat_id: accountId}")
+    out = {}
+    for chat_id, acc_id in data.items():
+        if not isinstance(acc_id, str) or not acc_id.strip():
+            raise RuntimeError(f"ZERNIO_ACCOUNTS[{chat_id}]: нужен accountId строкой")
+        out[str(chat_id)] = {"zernio_account_id": acc_id.strip()}
+    return out
+
+
+if X_BACKEND == "zernio":
+    X_ACCOUNTS = _parse_zernio_accounts(_opt("ZERNIO_ACCOUNTS"))
+    X_DEFAULT_ACCOUNT = (
+        {"zernio_account_id": ZERNIO_ACCOUNT_ID} if ZERNIO_ACCOUNT_ID else None
     )
-if X_ENABLED and not X_DEFAULT_ACCOUNT and any([X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET]):
-    raise RuntimeError(
-        "Основной X-аккаунт задан не полностью: нужны все четыре "
-        "X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET"
+    if X_ENABLED and not ZERNIO_API_KEY:
+        raise RuntimeError("X_BACKEND=zernio, но не задан ZERNIO_API_KEY")
+    if X_ENABLED and not (X_DEFAULT_ACCOUNT or X_ACCOUNTS):
+        raise RuntimeError(
+            "X_BACKEND=zernio, но нет аккаунтов: задайте ZERNIO_ACCOUNT_ID "
+            "и/или ZERNIO_ACCOUNTS"
+        )
+else:
+    X_ACCOUNTS = _parse_x_accounts(_opt("X_ACCOUNTS"))
+    X_DEFAULT_ACCOUNT = (
+        {"api_key": X_API_KEY, "api_secret": X_API_SECRET,
+         "access_token": X_ACCESS_TOKEN, "access_secret": X_ACCESS_SECRET}
+        if all([X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET]) else None
     )
+
+    if X_ENABLED and not (X_DEFAULT_ACCOUNT or X_ACCOUNTS):
+        raise RuntimeError(
+            "X_ENABLED=true, но нет ключей: задайте X_API_KEY, X_API_SECRET, "
+            "X_ACCESS_TOKEN, X_ACCESS_SECRET и/или X_ACCOUNTS"
+        )
+    if X_ENABLED and not X_DEFAULT_ACCOUNT and any([X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET]):
+        raise RuntimeError(
+            "Основной X-аккаунт задан не полностью: нужны все четыре "
+            "X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET"
+        )
 
 # --- Сервис ---
 # Публичный адрес на Railway без слэша в конце - по нему Threads качает медиа.

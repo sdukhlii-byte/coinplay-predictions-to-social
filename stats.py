@@ -128,9 +128,18 @@ def collect(days: int = 7) -> dict:
             # Метрики читаются теми же ключами, которыми постили: группируем
             # твиты по аккаунту источника.
             by_account = {}
+            no_metrics = []   # посты аккаунтов через Zernio — метрик не читаем
             for post_id in x_ids:
                 acc = x_api.account_for(index["x"][post_id].get("chat_id"))
+                if acc is not None and not x_api.supports_metrics(acc):
+                    no_metrics.append(post_id)
+                    continue
                 by_account.setdefault(id(acc), (acc, []))[1].append(post_id)
+            for post_id in no_metrics:
+                _record("x", post_id, 0, 0, True)
+            if no_metrics:
+                log.info("X: %d постов через Zernio — просмотры/лайки не собираются",
+                         len(no_metrics))
             for acc, ids in by_account.values():
                 try:
                     metrics.update(x_api.get_metrics(ids, acc))
@@ -138,6 +147,8 @@ def collect(days: int = 7) -> dict:
                     log.error("X: метрики не получены для %d постов: %s", len(ids), e)
                     report["x"]["last_error"] = str(e)
             for post_id in x_ids:
+                if post_id in no_metrics:
+                    continue
                 m = metrics.get(post_id)
                 if m is None:
                     report["x"]["errors"] += 1
@@ -146,7 +157,7 @@ def collect(days: int = 7) -> dict:
                 report["x"]["views"] += m.get("views", 0)
                 report["x"]["likes"] += m.get("likes", 0)
                 _record("x", post_id, m.get("views", 0), m.get("likes", 0), True)
-            missing = len(x_ids) - len(metrics)
+            missing = len(x_ids) - len(no_metrics) - len(metrics)
             if missing:
                 log.warning("X: метрики не найдены для %d из %d постов", missing, len(x_ids))
         except Exception as e:

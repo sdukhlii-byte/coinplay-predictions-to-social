@@ -1,6 +1,11 @@
-"""Клиент X (Twitter) API v2.
+"""Клиент X (Twitter).
 
-Авторизация — OAuth 1.0a user context: постим от имени своего аккаунта,
+Два режима (X_BACKEND):
+  direct — напрямую в X API v2 своими ключами developer-аккаунта;
+  zernio — через Zernio (см. блок внизу файла): ключей X нет, у каждого
+           твиттера свой accountId в Zernio, оплата с баланса Zernio.
+
+Режим direct. Авторизация — OAuth 1.0a user context: постим от имени своего аккаунта,
 пользовательский OAuth-флоу не нужен.
 
 Тарификация (2026, pay-per-use): ~$0.015 за пост, но ~$0.20 если в тексте
@@ -21,6 +26,8 @@ from config import (
     X_ACCOUNTS,
     X_DEFAULT_ACCOUNT,
     X_TEXT_LIMIT,
+    ZERNIO_API_KEY,
+    ZERNIO_BASE_URL,
 )
 
 log = logging.getLogger("x")
@@ -61,6 +68,17 @@ def all_accounts() -> list:
     return out
 
 
+def is_zernio(account: dict = None) -> bool:
+    """Аккаунт подключён через Zernio (а не своими ключами X)."""
+    acc = account or X_DEFAULT_ACCOUNT
+    return bool(acc and acc.get("zernio_account_id"))
+
+
+def supports_metrics(account: dict = None) -> bool:
+    """Метрики твитов читаем только напрямую из X; через Zernio не собираем."""
+    return not is_zernio(account)
+
+
 def _auth(account: dict = None) -> OAuth1:
     acc = account or X_DEFAULT_ACCOUNT
     if not acc:
@@ -70,6 +88,8 @@ def _auth(account: dict = None) -> OAuth1:
 
 
 def whoami(account: dict = None) -> dict:
+    if is_zernio(account):
+        return _zernio_whoami(account or X_DEFAULT_ACCOUNT)
     r = requests.get(ME_URL, auth=_auth(account), timeout=30)
     if r.status_code >= 400:
         raise XError(f"GET users/me -> {r.status_code}: {r.text[:300]}")
@@ -84,6 +104,8 @@ def get_metrics(tweet_ids: list, account: dict = None) -> dict:
 
     Возвращает {tweet_id: {"views": N, "likes": N}}.
     """
+    if is_zernio(account):
+        return {}
     out = {}
     for i in range(0, len(tweet_ids), 100):
         batch = tweet_ids[i:i + 100]
@@ -308,6 +330,9 @@ def publish(text: str, media_entries: list, account: dict = None) -> list:
     media_entries: [{"kind": ..., "key": ...}] — путь берётся из БД,
     файл загружается напрямую.
     """
+    if is_zernio(account):
+        return _zernio_publish(text, media_entries, account or X_DEFAULT_ACCOUNT)
+
     chunks = split_text(text)
     if not chunks and not media_entries:
         raise XError("Нечего публиковать")
@@ -333,3 +358,125 @@ def publish(text: str, media_entries: list, account: dict = None) -> list:
             time.sleep(2)
 
     return published
+
+
+# --- Zernio -------------------------------------------------------------
+# Вместо своих ключей X: твиттеры подключены в кабинете Zernio, у каждого
+# свой accountId. Оплата постов идёт с баланса Zernio по тарифам X.
+# Картинка: presign -> PUT файла в их хранилище -> publicUrl в mediaItems.
+
+def _zernio_headers() -> dict:
+    if not ZERNIO_API_KEY:
+        raise XError("Не задан ZERNIO_API_KEY")
+    return {"Authorization": f"Bearer {ZERNIO_API_KEY}"}
+
+
+def _zernio_error(where: str, r) -> XError:
+    try:
+        body = r.json()
+    except ValueError:
+        body = {}
+    if r.status_code == 402:
+        url = body.get("funding_url") or body.get("dashboard_url") or ""
+        return XError(f"Zernio {where}: закончился баланс или нет карты "
+                      f"(402 {body.get('code') or body.get('reason') or ''}). "
+                      f"Пополнить: {url}".strip())
+    if r.status_code == 401:
+        return XError(f"Zernio {where}: 401 — неверный ZERNIO_API_KEY или X отозвал "
+                      f"доступ; переподключите аккаунт в кабинете Zernio")
+    return XError(f"Zernio {where} -> {r.status_code}: {r.text[:400]}")
+
+
+def _zernio_media_type(path: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".gif":
+        return "gif"
+    if ext in _VIDEO_EXTS:
+        return "video"
+    return "image"
+
+
+def _zernio_upload(path: str) -> dict:
+    """Загружает файл в хранилище Zernio, возвращает элемент для mediaItems."""
+    if not os.path.exists(path):
+        raise XError(f"Файл не найден: {path}")
+    content_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    r = requests.post(
+        f"{ZERNIO_BASE_URL}/media/presign",
+        headers=_zernio_headers(),
+        json={"filename": os.path.basename(path), "contentType": content_type,
+              "size": os.path.getsize(path)},
+        timeout=60,
+    )
+    if r.status_code >= 400:
+        raise _zernio_error("presign", r)
+    info = r.json()
+    if not info.get("uploadUrl") or not info.get("publicUrl"):
+        raise XError(f"Zernio presign: в ответе нет uploadUrl/publicUrl: {r.text[:200]}")
+
+    # В хранилище — без ключа Zernio, только Content-Type как при presign.
+    with open(path, "rb") as f:
+        up = requests.put(info["uploadUrl"], data=f,
+                          headers={"Content-Type": content_type}, timeout=300)
+    if up.status_code >= 400:
+        raise XError(f"Zernio upload -> {up.status_code}: {up.text[:300]}")
+    return {"url": info["publicUrl"], "type": _zernio_media_type(path)}
+
+
+def _zernio_publish(text: str, media_entries: list, account: dict) -> list:
+    # Тредов через Zernio не делаем: всегда один твит, текст ужимаем под лимит.
+    text = fit(text or "")
+    if not text and not media_entries:
+        raise XError("Нечего публиковать")
+
+    media_items = []
+    for entry in media_entries[:MAX_MEDIA]:
+        record = db.get_media(entry["key"])
+        if not record:
+            log.warning("Медиа %s не найдено в базе", entry["key"])
+            continue
+        media_items.append(_zernio_upload(record["path"]))
+
+    payload = {
+        "content": text,
+        "platforms": [{"platform": "twitter",
+                       "accountId": account["zernio_account_id"]}],
+        "publishNow": True,
+    }
+    if media_items:
+        payload["mediaItems"] = media_items
+
+    r = requests.post(f"{ZERNIO_BASE_URL}/posts", headers=_zernio_headers(),
+                      json=payload, timeout=120)
+    if r.status_code >= 400:
+        raise _zernio_error("POST posts", r)
+
+    post = (r.json() or {}).get("post") or {}
+    platforms = post.get("platforms") or []
+    tw = next((p for p in platforms if p.get("platform") == "twitter"), {})
+    if str(tw.get("status", "")).lower() in ("failed", "error"):
+        raise XError(f"Zernio: X отклонил пост: {tw.get('error') or tw}")
+
+    post_id = tw.get("platformPostId")
+    if post_id:
+        log.info("X через Zernio: опубликовано %s", tw.get("platformPostUrl") or post_id)
+        return [str(post_id)]
+    # Пост принят, но id твита ещё не пришёл — сохраняем id поста в Zernio.
+    log.warning("Zernio принял пост (status=%s), но без platformPostId; сохраняю id %s",
+                post.get("status"), post.get("_id"))
+    if not post.get("_id"):
+        raise XError(f"Zernio: непонятный ответ: {r.text[:300]}")
+    return [str(post["_id"])]
+
+
+def _zernio_whoami(account: dict) -> dict:
+    acc_id = account["zernio_account_id"]
+    r = requests.get(f"{ZERNIO_BASE_URL}/accounts/{acc_id}",
+                     headers=_zernio_headers(), timeout=30)
+    if r.status_code >= 400:
+        raise _zernio_error(f"GET accounts/{acc_id}", r)
+    data = r.json() or {}
+    data = data.get("account") or data
+    name = (data.get("username") or data.get("handle")
+            or data.get("displayName") or data.get("name") or acc_id)
+    return {"username": str(name).lstrip("@"), "id": acc_id}
