@@ -128,7 +128,7 @@ def collect(days: int = 7) -> dict:
             # Метрики читаются теми же ключами, которыми постили: группируем
             # твиты по аккаунту источника.
             by_account = {}
-            no_metrics = []   # посты аккаунтов через Zernio — метрик не читаем
+            no_metrics = []   # посты аккаунтов через Zernio/Postiz — метрик не читаем
             for post_id in x_ids:
                 acc = x_api.account_for(index["x"][post_id].get("chat_id"))
                 if acc is not None and not x_api.supports_metrics(acc):
@@ -138,7 +138,7 @@ def collect(days: int = 7) -> dict:
             for post_id in no_metrics:
                 _record("x", post_id, 0, 0, True)
             if no_metrics:
-                log.info("X: %d постов через Zernio — просмотры/лайки не собираются",
+                log.info("X: %d постов через Zernio/Postiz — просмотры/лайки не собираются",
                          len(no_metrics))
             for acc, ids in by_account.values():
                 try:
