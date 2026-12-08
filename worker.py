@@ -11,6 +11,7 @@ import db
 import hashtags
 import instagram_api
 import match_key
+from textlen import x_len
 import post_filter
 import selector
 import recap
@@ -204,24 +205,24 @@ def _finalize_x(text: str, media_entries: list, chat_id=None):
 
     # Резервируем место под хештеги, иначе они не влезут после сжатия.
     tags = hashtags.parse(raw_tags)
-    reserve = len(" ".join(tags)) + 2 if tags else 0
+    reserve = x_len(" ".join(tags)) + 2 if tags else 0
 
-    if X_LONG_TEXT_MODE == "skip" and len(text) + reserve > X_TEXT_LIMIT:
-        log.info("X: текст %d симв. не влезает в %d — пропускаю площадку",
-                 len(text), X_TEXT_LIMIT)
+    if X_LONG_TEXT_MODE == "skip" and x_len(text) + reserve > X_TEXT_LIMIT:
+        log.info("X: текст %d симв. (по счёту X) не влезает в %d — пропускаю площадку",
+                 x_len(text), X_TEXT_LIMIT)
         return None
 
     if X_LONG_TEXT_MODE != "thread":
         text = x_api.fit(text, X_TEXT_LIMIT - reserve)
 
-    text = hashtags.append(text, raw_tags, X_TEXT_LIMIT)
+    text = hashtags.append(text, raw_tags, X_TEXT_LIMIT, length=x_len)
 
     if not text and not media_entries:
         return None
     if not text and not ALLOW_EMPTY_TEXT:
         return None
 
-    log.info("X: публикую (%d симв.), медиа %d", len(text), len(media_entries))
+    log.info("X: публикую (%d по счёту X), медиа %d", x_len(text), len(media_entries))
     return x_api.publish(text, media_entries, account)
 
 
