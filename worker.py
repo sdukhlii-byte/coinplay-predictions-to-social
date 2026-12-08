@@ -19,6 +19,7 @@ import stats
 import telegram_source
 import translate
 import threads_api
+import tiktok_api
 import x_api
 import youtube_api
 from config import (
@@ -44,6 +45,10 @@ from config import (
     STRIP_HASHTAGS,
     TEXT_WAIT_SECONDS,
     THREADS_ENABLED,
+    TIKTOK_ENABLED,
+    TIKTOK_HASHTAGS,
+    TIKTOK_MIN_IMAGES,
+    POSTIZ_TIKTOK_ACCOUNTS,
     THREADS_BACKEND,
     THREADS_DIRECT,
     POSTIZ_THREADS_ACCOUNTS,
@@ -241,6 +246,26 @@ def _finalize_x(text: str, media_entries: list, chat_id=None):
     return x_api.publish(text, media_entries, account)
 
 
+def _finalize_tiktok(text: str, media_entries: list, chat_id=None):
+    integ = POSTIZ_TIKTOK_ACCOUNTS.get(str(chat_id))
+    if not integ:
+        log.info("TikTok: для источника %s нет аккаунта в POSTIZ_TIKTOK_ACCOUNTS — "
+                 "пропускаю площадку", chat_id)
+        return None
+    images = [m for m in media_entries if m.get("kind") == "image"]
+    if len(images) < max(1, TIKTOK_MIN_IMAGES):
+        log.info("TikTok: картинок %d, нужно минимум %d — пропускаю площадку",
+                 len(images), max(1, TIKTOK_MIN_IMAGES))
+        return None
+    text = _clean_text(text)
+    text = _strip_links(text)
+    text = translate.maybe(text)
+    text = hashtags.append(text, _hashtags_for("tiktok", chat_id, TIKTOK_HASHTAGS),
+                           tiktok_api.CAPTION_LIMIT)
+    log.info("TikTok: публикую карусель, фото %d", len(images))
+    return tiktok_api.publish(text, images, integ)
+
+
 def _finalize_youtube(text: str, media_entries: list, chat_id=None):
     # В YouTube — только видео (Shorts); без видео площадку пропускаем.
     if not any(m.get("kind") == "video" for m in media_entries):
@@ -250,7 +275,7 @@ def _finalize_youtube(text: str, media_entries: list, chat_id=None):
 
 
 FINALIZERS = {"threads": _finalize_threads, "instagram": _finalize_instagram,
-              "x": _finalize_x, "youtube": _finalize_youtube}
+              "x": _finalize_x, "youtube": _finalize_youtube, "tiktok": _finalize_tiktok}
 
 
 def _publish_threads(burst: dict, candidates: list) -> list:
@@ -285,6 +310,15 @@ def _publish_x(burst: dict, candidates: list) -> list:
     return _finalize_x(chosen.get("text", ""), media_entries, burst.get("chat_id"))
 
 
+def _publish_tiktok(burst: dict, candidates: list) -> list:
+    chosen = selector.choose(burst.get("manifest", ""), candidates, X_SELECT_STRATEGY)
+    if not chosen:
+        return None
+    media_entries = _resolve_media(chosen)
+    log.info("TikTok: публикую msg %s, медиа %d", chosen.get("message_id"), len(media_entries))
+    return _finalize_tiktok(chosen.get("text", ""), media_entries, burst.get("chat_id"))
+
+
 def _resolve_media(chosen: dict) -> list:
     """Медиа пачки; если его нет — тянем по ссылкам из манифеста."""
     entries = chosen.get("media", [])
@@ -307,6 +341,8 @@ if INSTAGRAM_ENABLED:
     PUBLISHERS.append(("instagram", _publish_instagram))
 if X_ENABLED:
     PUBLISHERS.append(("x", _publish_x))
+if TIKTOK_ENABLED:
+    PUBLISHERS.append(("tiktok", _publish_tiktok))
 
 
 def _publish_youtube(burst: dict, candidates: list):
@@ -341,7 +377,7 @@ def _allowed_platforms(burst: dict) -> set:
     return set(ROUTING_DEFAULT[fmt])
 
 
-STRATEGIES = {"threads": SELECT_STRATEGY, "instagram": INSTAGRAM_SELECT_STRATEGY,
+STRATEGIES = {"tiktok": X_SELECT_STRATEGY, "threads": SELECT_STRATEGY, "instagram": INSTAGRAM_SELECT_STRATEGY,
               "x": X_SELECT_STRATEGY, "youtube": SELECT_STRATEGY}
 
 
