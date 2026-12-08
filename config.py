@@ -195,6 +195,26 @@ if THREADS_ENABLED and THREADS_BACKEND == "postiz":
         raise RuntimeError("THREADS_BACKEND=postiz, но пуст POSTIZ_THREADS_ACCOUNTS")
 
 
+# --- TikTok (фото-карусели через Postiz) ---
+# Публикуются только посты с картинками; картинки уходят каруселью.
+# POSTIZ_TIKTOK_ACCOUNTS: {"chat_id": "integrationId TikTok-канала в Postiz", ...}
+# Источник, которого нет в списке, в TikTok не публикуется.
+TIKTOK_ENABLED = _opt("TIKTOK_ENABLED", "false").lower() == "true"
+POSTIZ_TIKTOK_ACCOUNTS = {
+    k: v["postiz_integration_id"]
+    for k, v in _parse_postiz_accounts(_opt("POSTIZ_TIKTOK_ACCOUNTS")).items()
+}
+TIKTOK_PRIVACY = _opt("TIKTOK_PRIVACY", "PUBLIC_TO_EVERYONE").strip().upper()
+TIKTOK_AUTO_MUSIC = _opt("TIKTOK_AUTO_MUSIC", "true").lower() == "true"
+TIKTOK_HASHTAGS = _opt("TIKTOK_HASHTAGS", "")
+TIKTOK_MIN_IMAGES = int(_opt("TIKTOK_MIN_IMAGES", "1"))
+if TIKTOK_ENABLED:
+    if not POSTIZ_API_KEY:
+        raise RuntimeError("TIKTOK_ENABLED=true, но не задан POSTIZ_API_KEY")
+    if not POSTIZ_TIKTOK_ACCOUNTS:
+        raise RuntimeError("TIKTOK_ENABLED=true, но пуст POSTIZ_TIKTOK_ACCOUNTS")
+
+
 if X_BACKEND == "postiz":
     X_ACCOUNTS = _parse_postiz_accounts(_opt("POSTIZ_ACCOUNTS"))
     X_DEFAULT_ACCOUNT = (
@@ -315,7 +335,7 @@ POST_EXCLUDE_PHRASE = _opt("POST_EXCLUDE_PHRASE", "needs a human|rehearsal|lynai
 #     "-1003996941088": {"manifest": ["threads"]},
 #     "-1003952139185": {"manifest": ["threads"]}
 #   }
-_PLATFORM_NAMES = {"threads", "instagram", "x", "youtube"}
+_PLATFORM_NAMES = {"threads", "instagram", "x", "youtube", "tiktok"}
 _FORMATS = ("kit", "manifest", "legacy")
 ROUTING_DEFAULT = {
     "kit": ["instagram", "x", "youtube"],
@@ -340,7 +360,7 @@ def _parse_routing(raw: str) -> dict:
                 names = [str(p).lower() for p in platforms]
                 bad = [p for p in names if p not in _PLATFORM_NAMES]
                 if bad:
-                    raise ValueError(f"неизвестная площадка {bad} (допустимо: threads, instagram, x, youtube)")
+                    raise ValueError(f"неизвестная площадка {bad} (допустимо: threads, instagram, x, youtube, tiktok)")
                 out[key][fmt] = names
         return out
     except Exception as e:

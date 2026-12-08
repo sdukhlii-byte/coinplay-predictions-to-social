@@ -33,6 +33,8 @@ from config import (
     SELECT_STRATEGY,
     STATS_ENABLED,
     THREADS_ENABLED,
+    TIKTOK_ENABLED,
+    POSTIZ_TIKTOK_ACCOUNTS,
     THREADS_BACKEND,
     POSTIZ_THREADS_ACCOUNTS,
     X_ENABLED,
@@ -83,6 +85,16 @@ async def lifespan(app: FastAPI):
             log.error("Не удалось проверить токен Threads: %s", e)
     else:
         log.info("Threads отключён (THREADS_ENABLED=false)")
+
+    if TIKTOK_ENABLED:
+        import tiktok_api
+        for chat, integ in POSTIZ_TIKTOK_ACCOUNTS.items():
+            try:
+                me = tiktok_api.whoami(integ)
+                log.info("TikTok через Postiz (источник %s): @%s (id %s)",
+                         chat, me.get("username"), integ)
+            except Exception as e:
+                log.error("TikTok через Postiz (источник %s): %s", chat, e)
 
     if INSTAGRAM_ENABLED:
         try:
