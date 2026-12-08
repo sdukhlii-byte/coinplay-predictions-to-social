@@ -257,3 +257,55 @@ def refresh_token_if_needed(min_days_left: int = 10) -> bool:
         log.info("Токен продлён")
         return True
     return False
+
+
+# --- Через Postiz (THREADS_BACKEND=postiz) ---
+# Свой Threads-аккаунт на источник. Postiz публикует сам, асинхронно; храним id
+# поста в Postiz. Метрик и тем (topic_tag) в этом режиме нет.
+
+MAX_POSTIZ_MEDIA = 10
+
+
+def postiz_publish(text: str, media_entries: list, integration_id: str) -> list:
+    """Один пост в Threads через Postiz. media_entries — записи с ключами медиа из БД."""
+    import x_api  # общие помощники Postiz (ключ, загрузка, ошибки)
+
+    text = x_api.fit(text or "", THREADS_TEXT_LIMIT)
+    images = []
+    for entry in (media_entries or [])[:MAX_POSTIZ_MEDIA]:
+        record = db.get_media(entry["key"])
+        if not record:
+            log.warning("Медиа %s не найдено в базе", entry["key"])
+            continue
+        images.append(x_api._postiz_upload(record["path"]))
+    if not text and not images:
+        raise ThreadsError("Нечего публиковать: ни текста, ни медиа")
+
+    payload = {
+        "type": "now",
+        "date": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+        "shortLink": False,
+        "tags": [],
+        "posts": [{
+            "integration": {"id": integration_id},
+            "value": [{"content": text, "image": images}],
+            "settings": {"__type": "threads"},
+        }],
+    }
+    r = requests.post(f"{x_api.POSTIZ_BASE_URL}/posts", headers=x_api._postiz_headers(),
+                      json=payload, timeout=120)
+    if r.status_code >= 400:
+        raise ThreadsError(str(x_api._postiz_error("POST posts (threads)", r)))
+    data = r.json() if r.text else {}
+    first = data[0] if isinstance(data, list) and data else data
+    post_id = (first or {}).get("postId") or (first or {}).get("id") or (first or {}).get("group")
+    if not post_id:
+        raise ThreadsError(f"Postiz: непонятный ответ: {r.text[:300]}")
+    log.info("Threads через Postiz: пост %s поставлен на публикацию (канал %s)",
+             post_id, integration_id)
+    return [str(post_id)]
+
+
+def postiz_whoami(integration_id: str) -> dict:
+    import x_api
+    return x_api._postiz_whoami({"postiz_integration_id": integration_id})
