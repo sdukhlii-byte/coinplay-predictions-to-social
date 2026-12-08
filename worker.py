@@ -457,6 +457,13 @@ def _process_burst(burst: dict):
         _process_zip_burst(burst)
         return
 
+    if burst.get("manifest") and not selector.lang_allowed(burst["manifest"]):
+        lang = selector.manifest_lang(burst["manifest"])
+        log.info("Пачка %s: манифест на языке %r — сервис его не публикует (MANIFEST_LANGS)",
+                 burst["id"][:8], lang)
+        db.mark_skipped(burst["id"], f"язык манифеста {lang} не в MANIFEST_LANGS")
+        return
+
     candidates = json.loads(burst["candidates"] or "[]")
 
     if not PUBLISHERS:
