@@ -21,6 +21,8 @@ import re
 import time
 
 import requests
+
+from textlen import x_len
 from requests_oauthlib import OAuth1
 
 import db
@@ -138,6 +140,14 @@ def get_metrics(tweet_ids: list, account: dict = None) -> dict:
     return out
 
 
+def _hard_cut(text: str, limit: int) -> str:
+    """Обрезает текст так, чтобы x_len не превысил limit."""
+    out = text[:limit]
+    while out and x_len(out) > limit:
+        out = out[:-1]
+    return out.rstrip()
+
+
 def fit(text: str, limit: int = X_TEXT_LIMIT) -> str:
     """
     Ужимает текст под лимит одного твита.
@@ -146,25 +156,26 @@ def fit(text: str, limit: int = X_TEXT_LIMIT) -> str:
     блок — это призыв к действию ("Link in bio"). При разрезании в тред он
     уезжал во второй твит, который почти никто не открывает, поэтому здесь
     последний блок сохраняется всегда, а вырезается середина.
+    Длина считается по правилам X (textlen.x_len): эмодзи — 2, ссылка — 23.
     """
     text = (text or "").strip()
-    if len(text) <= limit:
+    if x_len(text) <= limit:
         return text
 
     blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
     if len(blocks) < 2:
-        return text[:limit].rstrip()
+        return _hard_cut(text, limit)
 
     head, tail = blocks[:-1], blocks[-1]
 
     # Хвост (призыв) сам по себе не влезает — режем жёстко.
-    if len(tail) >= limit:
-        return text[:limit].rstrip()
+    if x_len(tail) >= limit:
+        return _hard_cut(text, limit)
 
     kept = []
     for block in head:
         trial = kept + [block]
-        if len("\n\n".join(trial + [tail])) > limit:
+        if x_len("\n\n".join(trial + [tail])) > limit:
             break
         kept = trial
 
