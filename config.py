@@ -113,9 +113,11 @@ def _parse_x_accounts(raw: str) -> dict:
 #   direct — напрямую в X API своими ключами developer-аккаунта (как раньше)
 #   zernio — через Zernio: developer-аккаунт X не нужен, твиттеры подключаются
 #            в кабинете Zernio, оплата с одного баланса Zernio
+#   postiz — через Postiz (облако или свой сервер): твиттеры подключены как
+#            каналы Postiz, постим через его Public API одним ключом
 X_BACKEND = _opt("X_BACKEND", "direct").lower()
-if X_BACKEND not in ("direct", "zernio"):
-    raise RuntimeError("X_BACKEND должен быть direct или zernio")
+if X_BACKEND not in ("direct", "zernio", "postiz"):
+    raise RuntimeError("X_BACKEND должен быть direct, zernio или postiz")
 
 # --- Zernio (только при X_BACKEND=zernio) ---
 # ZERNIO_API_KEY    — ключ из кабинета Zernio (один на все аккаунты)
@@ -144,7 +146,47 @@ def _parse_zernio_accounts(raw: str) -> dict:
     return out
 
 
-if X_BACKEND == "zernio":
+# --- Postiz (только при X_BACKEND=postiz) ---
+# POSTIZ_API_KEY        — ключ Public API (Postiz → Settings → Developers), один на все каналы
+# POSTIZ_INTEGRATION_ID — id канала Postiz основного X-аккаунта
+# POSTIZ_ACCOUNTS       — свой канал на источник: {"chat_id": "integrationId", ...}
+# POSTIZ_BASE_URL       — адрес Public API; для своего сервера свой
+POSTIZ_API_KEY = _opt("POSTIZ_API_KEY")
+POSTIZ_INTEGRATION_ID = _opt("POSTIZ_INTEGRATION_ID")
+POSTIZ_BASE_URL = _opt("POSTIZ_BASE_URL", "https://api.postiz.com/public/v1").rstrip("/")
+
+
+def _parse_postiz_accounts(raw: str) -> dict:
+    if not raw:
+        return {}
+    import json
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise RuntimeError(f"POSTIZ_ACCOUNTS: невалидный JSON ({e})") from None
+    if not isinstance(data, dict):
+        raise RuntimeError("POSTIZ_ACCOUNTS должен быть JSON-объектом {chat_id: integrationId}")
+    out = {}
+    for chat_id, integ in data.items():
+        if not isinstance(integ, str) or not integ.strip():
+            raise RuntimeError(f"POSTIZ_ACCOUNTS[{chat_id}]: нужен id канала Postiz строкой")
+        out[str(chat_id)] = {"postiz_integration_id": integ.strip()}
+    return out
+
+
+if X_BACKEND == "postiz":
+    X_ACCOUNTS = _parse_postiz_accounts(_opt("POSTIZ_ACCOUNTS"))
+    X_DEFAULT_ACCOUNT = (
+        {"postiz_integration_id": POSTIZ_INTEGRATION_ID} if POSTIZ_INTEGRATION_ID else None
+    )
+    if X_ENABLED and not POSTIZ_API_KEY:
+        raise RuntimeError("X_BACKEND=postiz, но не задан POSTIZ_API_KEY")
+    if X_ENABLED and not (X_DEFAULT_ACCOUNT or X_ACCOUNTS):
+        raise RuntimeError(
+            "X_BACKEND=postiz, но нет аккаунтов: задайте POSTIZ_INTEGRATION_ID "
+            "и/или POSTIZ_ACCOUNTS"
+        )
+elif X_BACKEND == "zernio":
     X_ACCOUNTS = _parse_zernio_accounts(_opt("ZERNIO_ACCOUNTS"))
     X_DEFAULT_ACCOUNT = (
         {"zernio_account_id": ZERNIO_ACCOUNT_ID} if ZERNIO_ACCOUNT_ID else None

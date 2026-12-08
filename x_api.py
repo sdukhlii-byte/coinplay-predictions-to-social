@@ -1,9 +1,11 @@
 """Клиент X (Twitter).
 
-Два режима (X_BACKEND):
+Три режима (X_BACKEND):
   direct — напрямую в X API v2 своими ключами developer-аккаунта;
   zernio — через Zernio (см. блок внизу файла): ключей X нет, у каждого
-           твиттера свой accountId в Zernio, оплата с баланса Zernio.
+           твиттера свой accountId в Zernio, оплата с баланса Zernio;
+  postiz — через Postiz Public API (самый низ файла): твиттер подключён как
+           канал Postiz, у каждого свой integration id, ключ один на всех.
 
 Режим direct. Авторизация — OAuth 1.0a user context: постим от имени своего аккаунта,
 пользовательский OAuth-флоу не нужен.
@@ -26,6 +28,8 @@ from config import (
     X_ACCOUNTS,
     X_DEFAULT_ACCOUNT,
     X_TEXT_LIMIT,
+    POSTIZ_API_KEY,
+    POSTIZ_BASE_URL,
     ZERNIO_API_KEY,
     ZERNIO_BASE_URL,
 )
@@ -74,9 +78,15 @@ def is_zernio(account: dict = None) -> bool:
     return bool(acc and acc.get("zernio_account_id"))
 
 
+def is_postiz(account: dict = None) -> bool:
+    """Аккаунт подключён как канал Postiz."""
+    acc = account or X_DEFAULT_ACCOUNT
+    return bool(acc and acc.get("postiz_integration_id"))
+
+
 def supports_metrics(account: dict = None) -> bool:
-    """Метрики твитов читаем только напрямую из X; через Zernio не собираем."""
-    return not is_zernio(account)
+    """Метрики твитов читаем только напрямую из X; через Zernio и Postiz не собираем."""
+    return not (is_zernio(account) or is_postiz(account))
 
 
 def _auth(account: dict = None) -> OAuth1:
@@ -88,6 +98,8 @@ def _auth(account: dict = None) -> OAuth1:
 
 
 def whoami(account: dict = None) -> dict:
+    if is_postiz(account):
+        return _postiz_whoami(account or X_DEFAULT_ACCOUNT)
     if is_zernio(account):
         return _zernio_whoami(account or X_DEFAULT_ACCOUNT)
     r = requests.get(ME_URL, auth=_auth(account), timeout=30)
@@ -104,7 +116,7 @@ def get_metrics(tweet_ids: list, account: dict = None) -> dict:
 
     Возвращает {tweet_id: {"views": N, "likes": N}}.
     """
-    if is_zernio(account):
+    if not supports_metrics(account):
         return {}
     out = {}
     for i in range(0, len(tweet_ids), 100):
@@ -330,6 +342,8 @@ def publish(text: str, media_entries: list, account: dict = None) -> list:
     media_entries: [{"kind": ..., "key": ...}] — путь берётся из БД,
     файл загружается напрямую.
     """
+    if is_postiz(account):
+        return _postiz_publish(text, media_entries, account or X_DEFAULT_ACCOUNT)
     if is_zernio(account):
         return _zernio_publish(text, media_entries, account or X_DEFAULT_ACCOUNT)
 
@@ -480,3 +494,103 @@ def _zernio_whoami(account: dict) -> dict:
     name = (data.get("username") or data.get("handle")
             or data.get("displayName") or data.get("name") or acc_id)
     return {"username": str(name).lstrip("@"), "id": acc_id}
+
+
+# --- Postiz ---------------------------------------------------------------
+# Твиттеры подключены в Postiz как каналы (integration), у каждого свой id —
+# его видно в Postiz → «Preferences» канала или в GET /integrations.
+# Ключ Public API — в заголовке Authorization как есть, без «Bearer».
+# Картинка: multipart POST /upload (поле file) -> {id, path} -> в value.image.
+# Лимит облака — ~100 созданий постов в час на весь аккаунт, общий с другими
+# скриптами (контент-фабрикой), так что на 429 просто падаем и ждём ретрая.
+
+def _postiz_headers() -> dict:
+    if not POSTIZ_API_KEY:
+        raise XError("Не задан POSTIZ_API_KEY")
+    return {"Authorization": POSTIZ_API_KEY}
+
+
+def _postiz_error(where: str, r) -> XError:
+    if r.status_code == 401:
+        return XError(f"Postiz {where}: 401 — неверный POSTIZ_API_KEY")
+    if r.status_code == 429:
+        return XError(f"Postiz {where}: 429 — упёрлись в лимит Public API "
+                      f"(общий на аккаунт), пост уйдёт при следующей попытке")
+    return XError(f"Postiz {where} -> {r.status_code}: {r.text[:400]}")
+
+
+def _postiz_upload(path: str) -> dict:
+    """Загружает файл в Postiz, возвращает {id, path} для value.image."""
+    if not os.path.exists(path):
+        raise XError(f"Файл не найден: {path}")
+    content_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    with open(path, "rb") as f:
+        r = requests.post(
+            f"{POSTIZ_BASE_URL}/upload",
+            headers=_postiz_headers(),
+            files={"file": (os.path.basename(path), f, content_type)},
+            timeout=300,
+        )
+    if r.status_code >= 400:
+        raise _postiz_error("upload", r)
+    info = r.json() or {}
+    if not info.get("id") or not info.get("path"):
+        raise XError(f"Postiz upload: в ответе нет id/path: {r.text[:200]}")
+    return {"id": str(info["id"]), "path": info["path"]}
+
+
+def _postiz_publish(text: str, media_entries: list, account: dict) -> list:
+    # Как и через Zernio: всегда один твит, текст ужат под лимит.
+    text = fit(text or "")
+    if not text and not media_entries:
+        raise XError("Нечего публиковать")
+
+    images = []
+    for entry in media_entries[:MAX_MEDIA]:
+        record = db.get_media(entry["key"])
+        if not record:
+            log.warning("Медиа %s не найдено в базе", entry["key"])
+            continue
+        images.append(_postiz_upload(record["path"]))
+
+    integ = account["postiz_integration_id"]
+    payload = {
+        "type": "now",
+        "date": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+        "shortLink": False,
+        "tags": [],
+        "posts": [{
+            "integration": {"id": integ},
+            "value": [{"content": text, "image": images}],
+            "settings": {"__type": "x", "who_can_reply_post": "everyone"},
+        }],
+    }
+    r = requests.post(f"{POSTIZ_BASE_URL}/posts", headers=_postiz_headers(),
+                      json=payload, timeout=120)
+    if r.status_code >= 400:
+        raise _postiz_error("POST posts", r)
+
+    data = r.json() if r.text else {}
+    first = data[0] if isinstance(data, list) and data else data
+    post_id = (first or {}).get("postId") or (first or {}).get("id") or (first or {}).get("group")
+    if not post_id:
+        raise XError(f"Postiz: непонятный ответ: {r.text[:300]}")
+    # Postiz публикует в X сам, асинхронно; храним id поста в Postiz.
+    log.info("X через Postiz: пост %s поставлен на публикацию (канал %s)", post_id, integ)
+    return [str(post_id)]
+
+
+def _postiz_whoami(account: dict) -> dict:
+    integ = account["postiz_integration_id"]
+    r = requests.get(f"{POSTIZ_BASE_URL}/integrations", headers=_postiz_headers(), timeout=30)
+    if r.status_code >= 400:
+        raise _postiz_error("GET integrations", r)
+    data = r.json() or []
+    items = data if isinstance(data, list) else (data.get("integrations") or [])
+    it = next((i for i in items if str(i.get("id")) == integ), None)
+    if not it:
+        raise XError(f"Postiz: канала {integ} нет среди подключённых")
+    if it.get("disabled"):
+        raise XError(f"Postiz: канал {integ} отключён")
+    name = it.get("profile") or it.get("username") or it.get("name") or integ
+    return {"username": str(name).lstrip("@"), "id": integ}
