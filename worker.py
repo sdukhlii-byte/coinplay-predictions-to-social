@@ -31,6 +31,7 @@ from config import (
     ROUTING,
     ROUTING_DEFAULT,
     INSTAGRAM_CAPTION_LIMIT,
+    KIT_PLATFORM_FALLBACK,
     INSTAGRAM_ENABLED,
     INSTAGRAM_HASHTAGS,
     INSTAGRAM_IMAGES_ONLY,
@@ -422,6 +423,13 @@ def _process_zip_burst(burst: dict):
     errors = []
     for name, _legacy_fn in pending:
         plat = platforms.get(name)
+        if not plat:
+            for alt in KIT_PLATFORM_FALLBACK.get(name, []):
+                if platforms.get(alt):
+                    plat = platforms[alt]
+                    log.info("Пачка %s: в zip нет варианта для %s — беру вариант %s",
+                             burst["id"][:8], name, alt)
+                    break
         if not plat:
             log.info("Пачка %s: в zip нет варианта для %s — пропускаю площадку",
                       burst["id"][:8], name)

@@ -266,6 +266,19 @@ KIT_FILE_PHRASE = _opt("KIT_FILE_PHRASE", "")
 # присылают и английские, и испанские киты, а переводить надо только
 # английские. Пример: KIT_EXCLUDE_PHRASE=-es.zip|[ES]
 KIT_EXCLUDE_PHRASE = _opt("KIT_EXCLUDE_PHRASE", "")
+# Если в zip-ките нет варианта для площадки, взять вариант другой площадки.
+# Нужно, например, Threads BR: pt-BR киты приходят только с instagram и x.
+# JSON: {"площадка": ["запасная1", "запасная2"]}. Пусто = без подстановки.
+# Пример: KIT_PLATFORM_FALLBACK={"threads": ["x", "instagram"]}
+_kit_fb_raw = _opt("KIT_PLATFORM_FALLBACK", "").strip()
+try:
+    KIT_PLATFORM_FALLBACK = json.loads(_kit_fb_raw) if _kit_fb_raw else {}
+    if not isinstance(KIT_PLATFORM_FALLBACK, dict) or not all(
+        isinstance(v, list) for v in KIT_PLATFORM_FALLBACK.values()
+    ):
+        raise ValueError("ожидается объект вида {\"threads\": [\"x\", \"instagram\"]}")
+except ValueError as e:
+    raise RuntimeError(f"KIT_PLATFORM_FALLBACK: {e}")
 # Вырезать фразу-маркер из текста перед публикацией.
 STRIP_FILTER_PHRASE = _opt("STRIP_FILTER_PHRASE", "false").lower() == "true"
 
