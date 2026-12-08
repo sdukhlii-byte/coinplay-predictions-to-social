@@ -369,6 +369,13 @@ X_SELECT_STRATEGY = _opt("X_SELECT_STRATEGY", "shortest").lower()
 # Тип берётся из шапки: "threads · scoreboard · Матч" -> scoreboard.
 # Пусто = публиковать все типы.
 MANIFEST_TYPES = _opt("MANIFEST_TYPES", "")
+# Языки манифестов, которые публикует сервис. Источник шлёт по матчу несколько
+# манифестов: без метки (английский) и с меткой «[ES] threads · …». Без фильтра
+# публиковался тот, что пришёл первым, — так в английский Threads уходил испанский.
+# Через запятую; манифест без метки считается языком MANIFEST_DEFAULT_LANG.
+# Пусто = все языки. Примеры: MANIFEST_LANGS=en (английский сервис), MANIFEST_LANGS=pt-br.
+MANIFEST_LANGS = {x.strip().lower() for x in _opt("MANIFEST_LANGS", "").split(",") if x.strip()}
+MANIFEST_DEFAULT_LANG = _opt("MANIFEST_DEFAULT_LANG", "en").strip().lower()
 
 # --- Прочее ---
 WORKER_INTERVAL_SECONDS = int(_opt("WORKER_INTERVAL_SECONDS", "10"))

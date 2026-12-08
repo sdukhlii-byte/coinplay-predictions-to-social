@@ -17,14 +17,15 @@ import logging
 import re
 
 import post_filter
-from config import MANIFEST_TYPES, SELECT_STRATEGY
+from config import MANIFEST_DEFAULT_LANG, MANIFEST_LANGS, MANIFEST_TYPES, SELECT_STRATEGY
 
 log = logging.getLogger("selector")
 
 # threads · <тип> · <матч>   либо   threads · <матч>
 # Перед словом threads может стоять метка языка: «[ES] threads · …». Раньше такой
 # манифест не распознавался и целиком уходил в твит как обычный текст.
-MANIFEST_RE = re.compile(r"^\s*(?:\[[A-Za-z]{2,3}\]\s*)?threads\s*[·:\-]\s*(.+)$", re.IGNORECASE)
+# Метка может быть и с регионом: «[PT-BR] threads · …», «[PT-PT] threads · …».
+MANIFEST_RE = re.compile(r"^\s*(?:\[[A-Za-z]{2,3}(?:-[A-Za-z]{2})?\]\s*)?threads\s*[·:\-]\s*(.+)$", re.IGNORECASE)
 FILENAME_RE = re.compile(r"([\w\-. ]+\.(?:png|jpe?g|webp|gif|mp4|mov))", re.IGNORECASE)
 TME_LINK_RE = re.compile(r"https?://t\.me/c/(\d+)/(\d+)")
 
@@ -69,6 +70,23 @@ def parse_manifest(text: str) -> dict:
         "links": TME_LINK_RE.findall(text),
         "filenames": [n.strip().lower() for n in FILENAME_RE.findall(text)],
     }
+
+
+LANG_LABEL_RE = re.compile(r"^\s*\[([A-Za-z]{2,3}(?:-[A-Za-z]{2})?)\]")
+
+
+def manifest_lang(text: str) -> str:
+    """Язык манифеста по метке «[ES] threads · …»; без метки — MANIFEST_DEFAULT_LANG."""
+    head = (text or "").splitlines()[0] if text else ""
+    m = LANG_LABEL_RE.match(head)
+    return m.group(1).lower() if m else MANIFEST_DEFAULT_LANG
+
+
+def lang_allowed(manifest_text: str) -> bool:
+    """Фильтр по языку манифеста (MANIFEST_LANGS). Пусто = разрешены все."""
+    if not MANIFEST_LANGS or not manifest_text:
+        return True
+    return manifest_lang(manifest_text) in MANIFEST_LANGS
 
 
 def type_allowed(manifest_type: str) -> bool:
