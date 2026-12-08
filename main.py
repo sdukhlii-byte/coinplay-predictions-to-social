@@ -33,6 +33,8 @@ from config import (
     SELECT_STRATEGY,
     STATS_ENABLED,
     THREADS_ENABLED,
+    THREADS_BACKEND,
+    POSTIZ_THREADS_ACCOUNTS,
     X_ENABLED,
     X_SELECT_STRATEGY,
     YOUTUBE_ENABLED,
@@ -65,7 +67,15 @@ async def lifespan(app: FastAPI):
             MEDIA_DIR, e, DATA_DIR,
         )
 
-    if THREADS_ENABLED:
+    if THREADS_ENABLED and THREADS_BACKEND == "postiz":
+        for chat, integ in POSTIZ_THREADS_ACCOUNTS.items():
+            try:
+                me = threads_api.postiz_whoami(integ)
+                log.info("Threads через Postiz (источник %s): @%s (id %s)",
+                         chat, me.get("username"), integ)
+            except Exception as e:
+                log.error("Threads через Postiz (источник %s): %s", chat, e)
+    elif THREADS_ENABLED:
         try:
             me = threads_api.whoami()
             log.info("Threads-аккаунт: %s (id %s)", me.get("username"), me.get("id"))
