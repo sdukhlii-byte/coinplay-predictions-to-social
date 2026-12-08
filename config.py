@@ -34,10 +34,18 @@ SOURCE_CHAT_ID = SOURCE_CHAT_IDS[0]
 
 # --- Threads ---
 THREADS_ENABLED = _opt("THREADS_ENABLED", "true").lower() == "true"
+# direct — напрямую через Threads API одним аккаунтом (THREADS_ACCESS_TOKEN);
+# postiz — через Postiz, свой Threads-аккаунт на каждый источник
+# (POSTIZ_THREADS_ACCOUNTS, см. ниже рядом с настройками Postiz).
+THREADS_BACKEND = _opt("THREADS_BACKEND", "direct").strip().lower()
+if THREADS_BACKEND not in ("direct", "postiz"):
+    raise RuntimeError("THREADS_BACKEND: допустимо direct или postiz")
+# Прямой API: токен, метрики, обновление токена, итоги дня.
+THREADS_DIRECT = THREADS_ENABLED and THREADS_BACKEND == "direct"
 THREADS_ACCESS_TOKEN = _opt("THREADS_ACCESS_TOKEN")
 THREADS_USER_ID = _opt("THREADS_USER_ID")
 
-if THREADS_ENABLED and not (THREADS_ACCESS_TOKEN and THREADS_USER_ID):
+if THREADS_DIRECT and not (THREADS_ACCESS_TOKEN and THREADS_USER_ID):
     raise RuntimeError(
         "THREADS_ENABLED=true, но не заданы THREADS_ACCESS_TOKEN / THREADS_USER_ID"
     )
@@ -172,6 +180,19 @@ def _parse_postiz_accounts(raw: str) -> dict:
             raise RuntimeError(f"POSTIZ_ACCOUNTS[{chat_id}]: нужен id канала Postiz строкой")
         out[str(chat_id)] = {"postiz_integration_id": integ.strip()}
     return out
+
+
+# Threads через Postiz: {"chat_id": "integrationId Threads-канала в Postiz", ...}.
+# Источник, которого нет в списке, в Threads не публикуется.
+POSTIZ_THREADS_ACCOUNTS = {
+    k: v["postiz_integration_id"]
+    for k, v in _parse_postiz_accounts(_opt("POSTIZ_THREADS_ACCOUNTS")).items()
+}
+if THREADS_ENABLED and THREADS_BACKEND == "postiz":
+    if not POSTIZ_API_KEY:
+        raise RuntimeError("THREADS_BACKEND=postiz, но не задан POSTIZ_API_KEY")
+    if not POSTIZ_THREADS_ACCOUNTS:
+        raise RuntimeError("THREADS_BACKEND=postiz, но пуст POSTIZ_THREADS_ACCOUNTS")
 
 
 if X_BACKEND == "postiz":

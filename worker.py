@@ -44,6 +44,9 @@ from config import (
     STRIP_HASHTAGS,
     TEXT_WAIT_SECONDS,
     THREADS_ENABLED,
+    THREADS_BACKEND,
+    THREADS_DIRECT,
+    POSTIZ_THREADS_ACCOUNTS,
     THREADS_HASHTAGS,
     THREADS_REQUIRE_IMAGE,
     THREADS_TEXT_LIMIT,
@@ -146,6 +149,18 @@ def _finalize_threads(text: str, media_entries: list, chat_id=None):
     # Threads: один тег на пост, и он задаётся полем topic_tag, а не хештегом в тексте.
     # Хештеги в тексте Threads превращает странно: первый становится темой, но теряет "#"
     # и остаётся в тексте голым словом ("football"), остальные — неактивный мусор.
+    if THREADS_BACKEND == "postiz":
+        integ = POSTIZ_THREADS_ACCOUNTS.get(str(chat_id))
+        if not integ:
+            log.info("Threads: для источника %s нет аккаунта в POSTIZ_THREADS_ACCOUNTS — "
+                     "пропускаю площадку", chat_id)
+            return None
+        text = _strip_hashtags(text)
+        if not text and not media_entries:
+            return None
+        log.info("Threads через Postiz: публикую, медиа %d", len(media_entries))
+        return threads_api.postiz_publish(text, media_entries, integ)
+
     tags = hashtags.parse(_hashtags_for("threads", chat_id, THREADS_HASHTAGS))
     topic_tag = threads_api.clean_topic_tag(tags[0]) if tags else None
     if topic_tag:
@@ -583,7 +598,7 @@ def _tick():
 
     if now - _last_token_check > TOKEN_CHECK_INTERVAL:
         _last_token_check = now
-        if THREADS_ENABLED:
+        if THREADS_DIRECT:
             try:
                 threads_api.refresh_token_if_needed()
             except Exception as e:

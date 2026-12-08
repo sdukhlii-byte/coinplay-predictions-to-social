@@ -20,7 +20,7 @@ import threads_api
 import x_api
 import youtube_api
 from config import (INSTAGRAM_ENABLED, STATS_CHAT_ID, STATS_LABEL, TELEGRAM_BOT_TOKEN,
-                    THREADS_ENABLED, X_ENABLED, YOUTUBE_ENABLED)
+                    THREADS_DIRECT as THREADS_ENABLED, X_ENABLED, YOUTUBE_ENABLED)
 
 _ENABLED = {"threads": THREADS_ENABLED, "instagram": INSTAGRAM_ENABLED,
             "x": X_ENABLED, "youtube": YOUTUBE_ENABLED}
