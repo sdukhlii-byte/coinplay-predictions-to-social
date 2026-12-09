@@ -30,6 +30,7 @@ from config import (
     MEDIA_DIR,
     PUBLIC_BASE_URL,
     SOURCE_CHAT_IDS,
+    SOURCE_TOPICS,
     TELEGRAM_API_HASH,
     TELEGRAM_API_ID,
     TELEGRAM_STRING_SESSION,
@@ -333,6 +334,11 @@ async def _handle(event):
     if chat_id not in SOURCE_CHAT_IDS:
         return
 
+    topic = topic_of(message)
+    wanted = SOURCE_TOPICS.get(str(chat_id))
+    if wanted is not None and topic not in wanted:
+        return
+
     if not db.mark_seen(chat_id, message.id):
         return
 
@@ -362,8 +368,6 @@ async def _handle(event):
 
     # Манифест открывает новый пост и закрывает предыдущий: источник шлёт
     # посты подряд, и по одному лишь таймауту их не разделить.
-    topic = topic_of(message)
-
     if selector.is_manifest(text):
         info = selector.parse_manifest(text)
         db.close_open_bursts(chat_id, topic)
