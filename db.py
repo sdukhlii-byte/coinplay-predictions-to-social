@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS bursts (
     error         TEXT,
     threads_ids   TEXT,
     kit           TEXT,
+    topic         INTEGER NOT NULL DEFAULT 0,
     results       TEXT NOT NULL DEFAULT '{}',
     publish_after REAL NOT NULL DEFAULT 0,
     last_msg_at   REAL NOT NULL,
@@ -89,6 +90,7 @@ def _migrate():
             "threads_ids": "TEXT",
             "error": "TEXT",
             "kit": "TEXT",
+            "topic": "INTEGER NOT NULL DEFAULT 0",
         },
         "media": {
             "mime": "TEXT NOT NULL DEFAULT 'application/octet-stream'",
@@ -197,7 +199,7 @@ def defer_burst(burst_id: str, publish_after: float):
 
 # --- Пачки ---
 
-def close_open_bursts(chat_id: int):
+def close_open_bursts(chat_id: int, topic: int = 0):
     """
     Закрывает открытые пачки чата: пришёл новый манифест, значит предыдущий
     пост собран полностью и его можно публиковать не дожидаясь таймаута.
@@ -206,29 +208,29 @@ def close_open_bursts(chat_id: int):
     with _lock:
         _conn.execute(
             "UPDATE bursts SET status = 'pending', publish_after = ?, updated_at = ?"
-            " WHERE chat_id = ? AND status = 'open'",
-            (now, now, chat_id),
+            " WHERE chat_id = ? AND topic = ? AND status = 'open'",
+            (now, now, chat_id, topic),
         )
         _conn.commit()
 
 
-def start_burst(chat_id: int, manifest: str, burst_wait: float) -> str:
-    """Открывает новую пачку от манифеста."""
+def start_burst(chat_id: int, manifest: str, burst_wait: float, topic: int = 0) -> str:
+    """Открывает новую пачку от манифеста (в теме форума topic, 0 — без темы)."""
     now = time.time()
     burst_id = uuid.uuid4().hex
     with _lock:
         _conn.execute(
-            "INSERT INTO bursts (id, chat_id, manifest, candidates, status,"
+            "INSERT INTO bursts (id, chat_id, topic, manifest, candidates, status,"
             " publish_after, last_msg_at, created_at, updated_at)"
-            " VALUES (?, ?, ?, '[]', 'open', ?, ?, ?, ?)",
-            (burst_id, chat_id, manifest, now + burst_wait, now, now, now),
+            " VALUES (?, ?, ?, ?, '[]', 'open', ?, ?, ?, ?)",
+            (burst_id, chat_id, topic, manifest, now + burst_wait, now, now, now),
         )
         _conn.commit()
     return burst_id
 
 
 def add_candidate(chat_id: int, candidate: dict, burst_window: float,
-                  burst_wait: float, grouped_id=None) -> str:
+                  burst_wait: float, grouped_id=None, topic: int = 0) -> str:
     """
     Кладёт сообщение в открытую пачку чата либо создаёт новую без манифеста
     (запасной путь, если источник прислал текст без манифеста).
@@ -236,9 +238,9 @@ def add_candidate(chat_id: int, candidate: dict, burst_window: float,
     now = time.time()
     with _lock:
         row = _conn.execute(
-            "SELECT * FROM bursts WHERE chat_id = ? AND status = 'open'"
+            "SELECT * FROM bursts WHERE chat_id = ? AND topic = ? AND status = 'open'"
             " AND last_msg_at > ? ORDER BY created_at DESC LIMIT 1",
-            (chat_id, now - burst_window),
+            (chat_id, topic, now - burst_window),
         ).fetchone()
 
         if row:
@@ -269,10 +271,10 @@ def add_candidate(chat_id: int, candidate: dict, burst_window: float,
 
         burst_id = uuid.uuid4().hex
         _conn.execute(
-            "INSERT INTO bursts (id, chat_id, manifest, candidates, status,"
+            "INSERT INTO bursts (id, chat_id, topic, manifest, candidates, status,"
             " publish_after, last_msg_at, created_at, updated_at)"
-            " VALUES (?, ?, '', ?, 'open', ?, ?, ?, ?)",
-            (burst_id, chat_id, json.dumps([candidate]), now + burst_wait, now, now, now),
+            " VALUES (?, ?, ?, '', ?, 'open', ?, ?, ?, ?)",
+            (burst_id, chat_id, topic, json.dumps([candidate]), now + burst_wait, now, now, now),
         )
         _conn.commit()
         return burst_id
