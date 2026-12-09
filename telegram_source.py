@@ -9,6 +9,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import uuid
 import zipfile
 
@@ -24,6 +25,8 @@ from config import (
     BURST_WINDOW_SECONDS,
     KIT_EXCLUDE_PHRASE,
     KIT_FILE_PHRASE,
+    MANIFEST_DEFAULT_LANG,
+    MANIFEST_LANGS,
     MEDIA_DIR,
     PUBLIC_BASE_URL,
     SOURCE_CHAT_IDS,
@@ -131,6 +134,31 @@ _KIT_PHRASES = [p.strip().lower() for p in KIT_FILE_PHRASE.split("|") if p.strip
 _KIT_EXCLUDE = [p.strip().lower() for p in KIT_EXCLUDE_PHRASE.split("|") if p.strip()]
 
 
+_KIT_LANG_LABEL_RE = re.compile(r"^\s*\[([A-Za-z]{2,3}(?:-[A-Za-z]{2})?)\]")
+_KIT_LANG_FILE_RE = re.compile(r"-([A-Za-z]{2,3}(?:-[A-Za-z]{2})?)\.zip$")
+
+
+def kit_lang(fname: str, caption: str) -> str:
+    """Язык кита: метка «[DE-DE] social kit…» в подписи или суффикс «…-de-DE.zip».
+    Без метки и суффикса — MANIFEST_DEFAULT_LANG (английский кит)."""
+    m = _KIT_LANG_LABEL_RE.match(caption or "")
+    if m:
+        return m.group(1).lower()
+    m = _KIT_LANG_FILE_RE.search(fname or "")
+    if m and not m.group(1).isdigit():
+        return m.group(1).lower()
+    return MANIFEST_DEFAULT_LANG
+
+
+def topic_of(message) -> int:
+    """Тема форума, в которую пришло сообщение (0 — обычный чат или «General»).
+    В форуме темы идут вперемешку, и пост нужно собирать внутри своей темы."""
+    rt = getattr(message, "reply_to", None)
+    if not rt or not getattr(rt, "forum_topic", False):
+        return 0
+    return int(getattr(rt, "reply_to_top_id", None) or getattr(rt, "reply_to_msg_id", None) or 0)
+
+
 async def _handle_zip(message, chat_id: int) -> None:
     """
     Распаковывает готовый набор из zip (kit.json + картинки + тексты по
@@ -151,6 +179,17 @@ async def _handle_zip(message, chat_id: int) -> None:
         if _KIT_EXCLUDE and any(ph in haystack for ph in _KIT_EXCLUDE):
             log.info("msg %s: кит %r попал под KIT_EXCLUDE_PHRASE — пропускаю",
                      message.id, fname)
+            return
+
+    if MANIFEST_LANGS:
+        try:
+            fname = (message.file.name if message.file and message.file.name else "")
+        except Exception:
+            fname = ""
+        lang = kit_lang(fname, message.text or message.message or "")
+        if lang not in MANIFEST_LANGS:
+            log.info("msg %s: кит %r на языке %r — сервис его не публикует (MANIFEST_LANGS)",
+                     message.id, fname, lang)
             return
 
     tmp_dir = os.path.join(MEDIA_DIR, "kits", uuid.uuid4().hex)
@@ -323,10 +362,12 @@ async def _handle(event):
 
     # Манифест открывает новый пост и закрывает предыдущий: источник шлёт
     # посты подряд, и по одному лишь таймауту их не разделить.
+    topic = topic_of(message)
+
     if selector.is_manifest(text):
         info = selector.parse_manifest(text)
-        db.close_open_bursts(chat_id)
-        burst_id = db.start_burst(chat_id, text, BURST_WAIT_SECONDS)
+        db.close_open_bursts(chat_id, topic)
+        burst_id = db.start_burst(chat_id, text, BURST_WAIT_SECONDS, topic)
         log.info(
             "msg %s — манифест [%s] %r: %d файл(ов) -> новая пачка %s",
             message.id, info["type"] or "без типа", info["title"],
@@ -353,6 +394,7 @@ async def _handle(event):
         burst_window=BURST_WINDOW_SECONDS,
         burst_wait=BURST_WAIT_SECONDS,
         grouped_id=grouped_id,
+        topic=topic,
     )
     log.info("msg %s -> пачка %s (текст %d симв., медиа %d)",
              message.id, burst_id[:8], len(text), len(media))

@@ -19,6 +19,7 @@ from config import TIKTOK_AUTO_MUSIC, TIKTOK_PRIVACY
 log = logging.getLogger("tiktok")
 
 MAX_IMAGES = 35          # лимит TikTok на фото-пост
+MAX_SHORT_SIDE = 1080    # TikTok: не больше 1080 px по короткой стороне
 TITLE_LIMIT = 90         # заголовок фото-поста
 CAPTION_LIMIT = 2200     # подпись; у TikTok больше, но длинные подписи не читают
 
@@ -30,21 +31,24 @@ class TikTokError(RuntimeError):
 
 
 def _to_jpeg(path: str) -> str:
-    """PNG/WebP/прочее -> JPEG рядом с исходником. JPEG возвращается как есть."""
-    if path.lower().endswith((".jpg", ".jpeg")):
-        return path
+    """Картинка -> JPEG рядом с исходником, короткая сторона не больше 1080 px."""
     from PIL import Image
-    out = os.path.splitext(path)[0] + ".tiktok.jpg"
-    if not os.path.exists(out):
-        with Image.open(path) as im:
-            if im.mode in ("RGBA", "LA", "P"):
-                im = im.convert("RGBA")
-                bg = Image.new("RGB", im.size, (0, 0, 0))
-                bg.paste(im, mask=im.split()[-1])
-                im = bg
-            else:
-                im = im.convert("RGB")
-            im.save(out, "JPEG", quality=92)
+    out = os.path.splitext(path)[0] + ".tiktok1080.jpg"
+    if os.path.exists(out):
+        return out
+    with Image.open(path) as im:
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, (0, 0, 0))
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        else:
+            im = im.convert("RGB")
+        short = min(im.size)
+        if short > MAX_SHORT_SIDE:
+            k = MAX_SHORT_SIDE / short
+            im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+        im.save(out, "JPEG", quality=92)
     return out
 
 
