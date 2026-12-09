@@ -278,6 +278,15 @@ FINALIZERS = {"threads": _finalize_threads, "instagram": _finalize_instagram,
               "x": _finalize_x, "youtube": _finalize_youtube, "tiktok": _finalize_tiktok}
 
 
+def _source_key(burst: dict):
+    """chat_id, а для темы форума — "chat_id:тема" (если для неё задан Threads-аккаунт)."""
+    chat = burst.get("chat_id")
+    topic = burst.get("topic") or 0
+    if topic and f"{chat}:{topic}" in POSTIZ_THREADS_ACCOUNTS:
+        return f"{chat}:{topic}"
+    return chat
+
+
 def _publish_threads(burst: dict, candidates: list) -> list:
     chosen = selector.choose(burst.get("manifest", ""), candidates, SELECT_STRATEGY)
     if not chosen:
@@ -285,7 +294,7 @@ def _publish_threads(burst: dict, candidates: list) -> list:
     media_entries = _resolve_media(chosen)
     log.info("Threads: публикую msg %s, медиа %d",
              chosen.get("message_id"), len(media_entries))
-    return _finalize_threads(chosen.get("text", ""), media_entries, burst.get("chat_id"))
+    return _finalize_threads(chosen.get("text", ""), media_entries, _source_key(burst))
 
 
 def _publish_instagram(burst: dict, candidates: list) -> list:

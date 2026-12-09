@@ -69,3 +69,21 @@ def test_tiktok_resizes_to_1080(monkeypatch, tmp_path):
     out = tiktok_api._to_jpeg(str(src))
     with Image.open(out) as im:
         assert min(im.size) == 1080 and im.format == "JPEG"
+
+
+def test_source_topics_and_threads_key(monkeypatch, tmp_path):
+    import json
+    _load(monkeypatch, tmp_path, MANIFEST_LANGS="",
+          SOURCE_TOPICS='{"-1004346691060": [640]}',
+          THREADS_ENABLED="true", THREADS_BACKEND="postiz", POSTIZ_API_KEY="k",
+          POSTIZ_THREADS_ACCOUNTS=json.dumps({"-1004346691060:640": "layla"}),
+          INSTAGRAM_ENABLED="false", X_ENABLED="false", YOUTUBE_ENABLED="false")
+    sys.modules.pop("worker", None)
+    import config
+    assert config.SOURCE_TOPICS == {"-1004346691060": {640}}
+    assert config.POSTIZ_THREADS_ACCOUNTS == {"-1004346691060:640": "layla"}
+    import worker
+    assert worker._source_key({"chat_id": -1004346691060, "topic": 640}) == "-1004346691060:640"
+    assert worker._source_key({"chat_id": -1004346691060, "topic": 641}) == -1004346691060
+    assert worker._source_key({"chat_id": -1003952479071, "topic": 0}) == -1003952479071
+    sys.modules.pop("worker", None)

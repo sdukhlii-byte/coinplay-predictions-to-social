@@ -32,6 +32,21 @@ SOURCE_CHAT_IDS = [int(x.strip()) for x in _req("SOURCE_CHAT_ID").split(",") if 
 # из списка, только для этого случая.
 SOURCE_CHAT_ID = SOURCE_CHAT_IDS[0]
 
+# Темы форума, которые слушать: {"chat_id": [номер темы, ...]}. Сообщения из
+# других тем этого чата игнорируются целиком (медиа даже не скачиваются).
+# Чат без записи слушается весь. Пример: SOURCE_TOPICS={"-1004346691060": [640]}
+def _parse_topics(raw: str) -> dict:
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+        return {str(k): {int(t) for t in v} for k, v in data.items()}
+    except (ValueError, TypeError, AttributeError) as e:
+        raise RuntimeError(f"SOURCE_TOPICS: ожидается JSON вида {{\"-100…\": [640]}} ({e})")
+
+
+SOURCE_TOPICS = _parse_topics(_opt("SOURCE_TOPICS", ""))
+
 # --- Threads ---
 THREADS_ENABLED = _opt("THREADS_ENABLED", "true").lower() == "true"
 # direct — напрямую через Threads API одним аккаунтом (THREADS_ACCESS_TOKEN);
@@ -183,6 +198,7 @@ def _parse_postiz_accounts(raw: str) -> dict:
 
 
 # Threads через Postiz: {"chat_id": "integrationId Threads-канала в Postiz", ...}.
+# Для темы форума ключ — "chat_id:номер_темы" (например "-1004346691060:640").
 # Источник, которого нет в списке, в Threads не публикуется.
 POSTIZ_THREADS_ACCOUNTS = {
     k: v["postiz_integration_id"]
